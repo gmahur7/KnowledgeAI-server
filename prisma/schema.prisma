@@ -1,0 +1,152 @@
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum OrganizationRole {
+  OWNER
+  ADMIN
+  MEMBER
+}
+
+model User {
+  id              String  @id @default(uuid())
+  firstName       String
+  lastName        String
+  email           String  @unique
+  passwordHash    String
+  isDeleted       Boolean @default(false)
+  isEmailVerified Boolean @default(false)
+
+  refreshTokens RefreshToken[]
+  memberships   OrganizationMember[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("users")
+}
+
+model RefreshToken {
+  id        String    @id @default(uuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("refresh_tokens")
+}
+
+model Organization {
+  id           String @id @default(uuid())
+  name         String
+  contactEmail String @unique
+  slug         String @unique
+
+  isVerified Boolean @default(false)
+  isDeleted  Boolean @default(false)
+
+  projects Project[]
+  members  OrganizationMember[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("organizations")
+}
+
+model Project {
+  id             String  @id @default(uuid())
+  name           String
+  organizationId String
+  isDeleted      Boolean @default(false)
+
+  organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  knowledgeBases KnowledgeBase[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([organizationId])
+  @@map("projects")
+}
+
+model OrganizationMember {
+  id             String           @id @default(uuid())
+  userId         String
+  organizationId String
+  role           OrganizationRole @default(MEMBER)
+
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, organizationId])
+  @@index([organizationId])
+  @@map("organization_members")
+}
+
+model KnowledgeBase {
+  id        String  @id @default(uuid())
+  projectId String
+  name      String
+  isDeleted Boolean @default(false)
+
+  project   Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  documents Document[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([projectId])
+  @@map("knowledge_bases")
+}
+
+model Document {
+  id              String  @id @default(uuid())
+  knowledgeBaseId String
+  organizationId  String  // denormalized — see note below
+  title           String
+  sourceUrl       String?
+  isDeleted       Boolean @default(false)
+
+  knowledgeBase KnowledgeBase @relation(fields: [knowledgeBaseId], references: [id], onDelete: Cascade)
+  chunks        Chunk[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([knowledgeBaseId])
+  @@index([organizationId])
+  @@map("documents")
+}
+
+model Chunk {
+  id             String                 @id @default(uuid())
+  documentId     String
+  organizationId String                
+  content        String
+  chunkIndex     Int               
+  embedding      Unsupported("vector(1536)") // pgvector column; 1536 = OpenAI text-embedding-3-small dim
+
+  document Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@index([documentId])
+  @@index([organizationId])
+  @@map("chunks")
+}
