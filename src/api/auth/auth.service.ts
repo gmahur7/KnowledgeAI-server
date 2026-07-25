@@ -33,9 +33,9 @@ export class AuthService {
       throw new ForbiddenError("User account has been deleted");
     }
 
-    if (!user.isEmailVerified) {
-      throw new ForbiddenError("Please verify your email before logging in");
-    }
+    // if (!user.isEmailVerified) {
+    //   throw new ForbiddenError("Please verify your email before logging in");
+    // }
 
     return user;
   }

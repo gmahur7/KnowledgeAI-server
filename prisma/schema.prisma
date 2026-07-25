@@ -115,12 +115,23 @@ model KnowledgeBase {
   @@map("knowledge_bases")
 }
 
+enum DocumentStatus {
+  PENDING
+  PROCESSING
+  READY
+  FAILED
+}
+
 model Document {
   id              String  @id @default(uuid())
   knowledgeBaseId String
-  organizationId  String  // denormalized — see note below
+  organizationId  String  
   title           String
   sourceUrl       String?
+  mimeType        String
+  fileSizeBytes   Int
+  status          DocumentStatus @default(PENDING)
+  failureReason   String?
   isDeleted       Boolean @default(false)
 
   knowledgeBase KnowledgeBase @relation(fields: [knowledgeBaseId], references: [id], onDelete: Cascade)
@@ -131,6 +142,7 @@ model Document {
 
   @@index([knowledgeBaseId])
   @@index([organizationId])
+  @@index([status])
   @@map("documents")
 }
 
@@ -140,7 +152,7 @@ model Chunk {
   organizationId String                
   content        String
   chunkIndex     Int               
-  embedding      Unsupported("vector(1536)") // pgvector column; 1536 = OpenAI text-embedding-3-small dim
+  embedding      Unsupported("vector(1536)")? // pgvector column; 1536 = OpenAI text-embedding-3-small dim. Nullable: text is persisted first, the embedding is backfilled later.
 
   document Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
 

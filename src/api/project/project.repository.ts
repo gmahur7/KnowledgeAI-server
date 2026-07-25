@@ -17,6 +17,16 @@ export class ProjectRepository {
     });
   }
 
+  /** A project scoped to an organization — used to enforce tenant ownership. */
+  async getByIdInOrganization(
+    id: string,
+    organizationId: string
+  ): Promise<Project | null> {
+    return await prisma.project.findFirst({
+      where: { id, organizationId, isDeleted: false },
+    });
+  }
+
   async listByOrganization({
     organizationId,
     page,

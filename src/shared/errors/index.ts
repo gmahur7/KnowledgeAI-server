@@ -6,5 +6,6 @@ export {
   ForbiddenError,
   ConflictError,
   ValidationError,
+  UnsupportedFileTypeError,
   InternalServerError,
 } from "./http-errors.js";

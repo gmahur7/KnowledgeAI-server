@@ -39,6 +39,16 @@ export class TooManyRequestsError extends AppError {
   }
 }
 
+export class UnsupportedFileTypeError extends AppError {
+  constructor(mimeType?: string, details?: unknown) {
+    super(
+      mimeType ? `Unsupported file type: ${mimeType}` : 'Unsupported file type',
+      StatusCodes.UNSUPPORTED_MEDIA_TYPE,
+      { details }
+    );
+  }
+}
+
 export class InternalServerError extends AppError {
   constructor(message = 'Internal server error', cause?: unknown) {
     super(message, StatusCodes.INTERNAL_SERVER_ERROR, {

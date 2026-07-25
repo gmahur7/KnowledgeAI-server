@@ -7,7 +7,11 @@ import express, {
 } from "express";
 
 import { createAuthRouter } from "./api/auth/auth.route.js";
+import { createDocumentRouter } from "./api/document/document.route.js";
+import { createKnowledgeBaseRouter } from "./api/knowledge-base/knowledge-base.route.js";
+import { createOrganizationRouter } from "./api/organization/organization.route.js";
 import { createProjectRouter } from "./api/project/project.route.js";
+import { createRagRouter } from "./api/rag/rag.route.js";
 import { createRefreshTokenRouter } from "./api/refresh-token/refreshToken.route.js";
 import type { Container } from "./container.js";
 import { NotFoundError } from "./shared/errors/index.js";
@@ -55,15 +59,47 @@ export function createApp(container: Container): Express {
   // path-scoped refresh cookie is attached to its requests.
   app.use(
     "/api/v1/auth",
-    createAuthRouter(container.authController, container.loginRateLimiter)
+    createAuthRouter(container.authController, container.rateLimiter)
   );
   app.use(
     "/api/v1/auth",
-    createRefreshTokenRouter(container.refreshTokenController)
+    createRefreshTokenRouter(container.refreshTokenController, container.rateLimiter)
+  );
+
+  // Organization resource router (the tenant root; authenticated, not
+  // org-scoped — membership/role checks happen per :id inside the service).
+  app.use(
+    "/api/v1/organizations",
+    createOrganizationRouter(container.organizationController, container.authenticate)
   );
 
   // Project resource router.
   app.use("/api/v1/projects", createProjectRouter(container.projectController));
+
+  // Knowledge base router. Mounted at the version root because its routes span
+  // /projects/:projectId/knowledge-bases (create/list) and /knowledge-bases/:id
+  // (item ops); each route applies `orgContext` itself.
+  app.use(
+    "/api/v1",
+    createKnowledgeBaseRouter(container.knowledgeBaseController, container.orgContext)
+  );
+
+  // Document router. Mounted at the version root because its routes span two
+  // resources (/knowledge-bases/:id/documents for upload, /documents/:id/status
+  // for polling); each route applies `orgContext` itself, so unmatched paths
+  // still fall through to the 404 handler below rather than requiring auth.
+  app.use(
+    "/api/v1",
+    createDocumentRouter(container.documentController, container.orgContext)
+  );
+
+  // RAG query router. Mounted at the version root so POST /api/v1/rag/query
+  // sits alongside the document/knowledge-base routes; it applies `orgContext`
+  // per-route and streams the grounded answer back as SSE.
+  app.use(
+    "/api/v1",
+    createRagRouter(container.ragController, container.orgContext)
+  );
 
   // Anything unmatched becomes a 404 routed through the error handler so it
   // uses the same response envelope as every other error.

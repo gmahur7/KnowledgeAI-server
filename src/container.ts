@@ -13,6 +13,28 @@ import { JwtTokenService } from "./shared/token/jwt-token.service.js";
 import { TokenRevocationService } from "./shared/token/token-revocation.service.js";
 import { SlidingWindowRateLimiter } from "./shared/rate-limiter/sliding-window.rate-limiter.js";
 import { redis } from "./infra/cache/redis.js";
+import { b2Client } from "./infra/storage/b2-client.js";
+import { B2Service } from "./api/file-storage/b2.service.js";
+import { DocumentRepository } from "./api/document/document.repository.js";
+import { DocumentIngestionService } from "./api/document/document-ingestion.service.js";
+import { DocumentController } from "./api/document/document.controller.js";
+import { MembershipRepository } from "./api/organization/membership.repository.js";
+import { OrganizationRepository } from "./api/organization/organization.repository.js";
+import { OrganizationService } from "./api/organization/organization.service.js";
+import { OrganizationController } from "./api/organization/organization.controller.js";
+import { KnowledgeBaseRepository } from "./api/knowledge-base/knowledge-base.repository.js";
+import { KnowledgeBaseService } from "./api/knowledge-base/knowledge-base.service.js";
+import { KnowledgeBaseController } from "./api/knowledge-base/knowledge-base.controller.js";
+import { createDocumentProcessingQueue } from "./infra/queue/document-processing.queue.js";
+import { ChunkRepository } from "./infra/chunking/chunking.repository.js";
+import { createEmbeddingProvider } from "./infra/embeddings/embedding-provider.factory.js";
+import { createChatModel } from "./infra/llm/chat-model.factory.js";
+import { RetrievalService } from "./api/rag/retrieval.service.js";
+import { RagService } from "./api/rag/raq.service.js";
+import { RagController } from "./api/rag/raq.controller.js";
+import { orgContextMiddleware } from "./shared/middleware/org-context.middleware.js";
+import { authenticateMiddleware } from "./shared/middleware/authenticate.middleware.js";
+import type { RequestHandler } from "express";
 
 /**
  * The wired object graph exposed to the HTTP layer. Routers depend on the
@@ -22,7 +44,16 @@ export interface Container {
   authController: AuthController;
   refreshTokenController: RefreshTokenController;
   projectController: ProjectController;
-  loginRateLimiter: SlidingWindowRateLimiter;
+  documentController: DocumentController;
+  organizationController: OrganizationController;
+  knowledgeBaseController: KnowledgeBaseController;
+  ragController: RagController;
+  rateLimiter: SlidingWindowRateLimiter;
+  fileStorage: B2Service;
+  /** Authenticates + resolves tenant scope for tenant-scoped routers. */
+  orgContext: RequestHandler;
+  /** Authenticates the caller without resolving an organization. */
+  authenticate: RequestHandler;
 }
 
 /**
@@ -42,7 +73,12 @@ export function createContainer(): Container {
     env.JWT_REFRESH_TTL
   );
   const tokenRevocationService = new TokenRevocationService(redis);
-  const loginRateLimiter = new SlidingWindowRateLimiter(redis);
+  const rateLimiter = new SlidingWindowRateLimiter(redis);
+  const fileStorage = new B2Service(b2Client, {
+    bucketName: env.B2_BUCKET_NAME,
+    endpoint: env.B2_ENDPOINT,
+    presignTtlSeconds: env.B2_PRESIGN_TTL,
+  });
 
   // Refresh-token persistence (revocation + rotation).
   const refreshTokenRepository = new RefreshTokenRepository();
@@ -70,10 +106,71 @@ export function createContainer(): Container {
   const projectService = new ProjectService(projectRepository);
   const projectController = new ProjectController(projectService);
 
+  // Auth middleware. `authenticate` just verifies the token; `orgContext`
+  // additionally resolves the caller's membership in the org named by the
+  // X-Organization-Id header.
+  const membershipRepository = new MembershipRepository();
+  const authenticate = authenticateMiddleware(tokenService);
+  const orgContext = orgContextMiddleware(tokenService, membershipRepository);
+
+  // Organization feature.
+  const organizationRepository = new OrganizationRepository();
+  const organizationService = new OrganizationService(
+    organizationRepository,
+    membershipRepository
+  );
+  const organizationController = new OrganizationController(organizationService);
+
+  // Document feature.
+  const documentRepository = new DocumentRepository();
+  const documentProcessingQueue = createDocumentProcessingQueue(redis);
+  const documentIngestionService = new DocumentIngestionService(
+    documentRepository,
+    fileStorage,
+    documentProcessingQueue
+  );
+  const documentController = new DocumentController(documentIngestionService);
+
+  // Knowledge base feature. Reuses `projectRepository` to enforce that a
+  // knowledge base's project belongs to the caller's organization.
+  const knowledgeBaseRepository = new KnowledgeBaseRepository();
+  const knowledgeBaseService = new KnowledgeBaseService(
+    knowledgeBaseRepository,
+    projectRepository
+  );
+  const knowledgeBaseController = new KnowledgeBaseController(
+    knowledgeBaseService
+  );
+
+  // RAG feature. Retrieval embeds the query with the same provider the worker
+  // uses at ingest time (via the shared factory) and runs pgvector similarity
+  // search; the service grafts the retrieved chunks onto the chat model and
+  // resolves document titles for citations. Both the embedding provider and the
+  // chat model follow AI_PROVIDER, so development can run fully local on Ollama.
+  const chunkRepository = new ChunkRepository();
+  const embeddingProvider = createEmbeddingProvider();
+  const retrievalService = new RetrievalService(
+    embeddingProvider,
+    chunkRepository
+  );
+  const ragService = new RagService(
+    retrievalService,
+    documentRepository,
+    createChatModel()
+  );
+  const ragController = new RagController(ragService);
+
   return {
     authController,
     refreshTokenController,
     projectController,
-    loginRateLimiter,
+    documentController,
+    organizationController,
+    knowledgeBaseController,
+    ragController,
+    rateLimiter,
+    fileStorage,
+    orgContext,
+    authenticate,
   };
 }

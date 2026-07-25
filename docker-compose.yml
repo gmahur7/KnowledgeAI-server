@@ -33,21 +33,42 @@ services:
       timeout: 5s
       retries: 5
 
-  # ollama:
-  #   image: ollama/ollama:latest
-  #   container_name: os-ollama
-  #   restart: unless-stopped
-  #   ports:
-  #     - '${OLLAMA_PORT:-11434}:11434'
-  #   volumes:
-  #     - ollama-data:/root/.ollama
-  #   healthcheck:
-  #     test: ['CMD-SHELL', 'ollama list || exit 1']
-  #     interval: 10s
-  #     timeout: 5s
-  #     retries: 5
+  # Local model server for development (AI_PROVIDER=ollama). Serves both the
+  # embedding model and the chat model over an OpenAI-compatible API at /v1.
+  ollama:
+    image: ollama/ollama:latest
+    container_name: os-ollama
+    restart: unless-stopped
+    ports:
+      - '${OLLAMA_PORT:-11434}:11434'
+    volumes:
+      - ollama-data:/root/.ollama
+    healthcheck:
+      test: ['CMD-SHELL', 'ollama list || exit 1']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # One-shot sidecar: pulls the dev models into the ollama volume, then exits.
+  # Without this, the first request fails with "model not found". Pulls are
+  # idempotent, so re-running `docker compose up` is cheap once cached.
+  ollama-pull:
+    image: ollama/ollama:latest
+    container_name: os-ollama-pull
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      # Run as a client against the ollama service; models land in its volume.
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ['/bin/sh', '-c']
+    command:
+      - >-
+        ollama pull ${OLLAMA_EMBEDDING_MODEL:-nomic-embed-text} &&
+        ollama pull ${OLLAMA_CHAT_MODEL:-llama3.2}
+    restart: 'no'
 
 volumes:
   postgres-data:
   redis-data:
-  # ollama-data:
+  ollama-data:

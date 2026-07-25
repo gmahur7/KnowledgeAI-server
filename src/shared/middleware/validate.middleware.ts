@@ -8,7 +8,19 @@ export function validate(
   part: RequestPart = "body"
 ) {
   return (req: Request, _res: Response, next: NextFunction): void => {
-    req[part] = schema.parse(req[part]);
+    const parsed = schema.parse(req[part]);
+
+    if (part === "query") {
+      Object.defineProperty(req, "query", {
+        value: parsed,
+        configurable: true,
+        enumerable: true,
+        writable: true,
+      });
+    } else {
+      req[part] = parsed;
+    }
+
     next();
   };
 }
