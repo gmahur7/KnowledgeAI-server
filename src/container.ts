@@ -32,14 +32,12 @@ import { createChatModel } from "./infra/llm/chat-model.factory.js";
 import { RetrievalService } from "./api/rag/retrieval.service.js";
 import { RagService } from "./api/rag/raq.service.js";
 import { RagController } from "./api/rag/raq.controller.js";
+import { AgentService } from "./infra/agents/agent.service.js";
 import { orgContextMiddleware } from "./shared/middleware/org-context.middleware.js";
 import { authenticateMiddleware } from "./shared/middleware/authenticate.middleware.js";
 import type { RequestHandler } from "express";
 
-/**
- * The wired object graph exposed to the HTTP layer. Routers depend on the
- * controllers here; they never construct their own dependencies.
- */
+
 export interface Container {
   authController: AuthController;
   refreshTokenController: RefreshTokenController;
@@ -48,6 +46,8 @@ export interface Container {
   organizationController: OrganizationController;
   knowledgeBaseController: KnowledgeBaseController;
   ragController: RagController;
+  /** Multi-step planner→retriever→reasoning→reflection agent over the same retrieval stack. */
+  agentService: AgentService;
   rateLimiter: SlidingWindowRateLimiter;
   fileStorage: B2Service;
   /** Authenticates + resolves tenant scope for tenant-scoped routers. */
@@ -56,12 +56,7 @@ export interface Container {
   authenticate: RequestHandler;
 }
 
-/**
- * Composition root: the single place the application's dependency graph is
- * assembled. Constructing everything here (rather than in feature modules)
- * keeps wiring explicit, makes swapping implementations trivial, and lets
- * tests build a container with fakes.
- */
+
 export function createContainer(): Container {
   // Shared singletons.
   const userRepository = new UserRepository();
@@ -106,9 +101,7 @@ export function createContainer(): Container {
   const projectService = new ProjectService(projectRepository);
   const projectController = new ProjectController(projectService);
 
-  // Auth middleware. `authenticate` just verifies the token; `orgContext`
-  // additionally resolves the caller's membership in the org named by the
-  // X-Organization-Id header.
+
   const membershipRepository = new MembershipRepository();
   const authenticate = authenticateMiddleware(tokenService);
   const orgContext = orgContextMiddleware(tokenService, membershipRepository);
@@ -142,11 +135,6 @@ export function createContainer(): Container {
     knowledgeBaseService
   );
 
-  // RAG feature. Retrieval embeds the query with the same provider the worker
-  // uses at ingest time (via the shared factory) and runs pgvector similarity
-  // search; the service grafts the retrieved chunks onto the chat model and
-  // resolves document titles for citations. Both the embedding provider and the
-  // chat model follow AI_PROVIDER, so development can run fully local on Ollama.
   const chunkRepository = new ChunkRepository();
   const embeddingProvider = createEmbeddingProvider();
   const retrievalService = new RetrievalService(
@@ -158,7 +146,8 @@ export function createContainer(): Container {
     documentRepository,
     createChatModel()
   );
-  const ragController = new RagController(ragService);
+  const agentService = new AgentService(retrievalService, createChatModel());
+  const ragController = new RagController(ragService, agentService);
 
   return {
     authController,
@@ -168,6 +157,7 @@ export function createContainer(): Container {
     organizationController,
     knowledgeBaseController,
     ragController,
+    agentService,
     rateLimiter,
     fileStorage,
     orgContext,

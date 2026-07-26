@@ -16,8 +16,8 @@ export function createChatModel(): LanguageModel {
     const ollama = createOpenAICompatible({
       name: 'ollama',
       baseURL: env.OLLAMA_BASE_URL,
-      // Ollama ignores auth, but the client requires a non-empty value.
       apiKey: 'ollama',
+      supportsStructuredOutputs: true,
     });
     return ollama.chatModel(env.OLLAMA_CHAT_MODEL);
   }
